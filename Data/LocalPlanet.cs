@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using static PlanetWormhole.Constants;
 using static PlanetWormhole.Util.Functions;
@@ -26,6 +27,8 @@ namespace PlanetWormhole.Data
         public Cosmic cosmic;
         public AutoResetEvent completeSignal;
         private uint r;
+        /// <summary>按发电机槽位 id 缓存最后一次有效的 fuelId，用于 fuelId 丢失时恢复玩家配置</summary>
+        private readonly Dictionary<int, short> lastValidFuelIds = new Dictionary<int, short>();
 
         private static ThreadLocal<Random> rng = new ThreadLocal<Random>(() => new Random());
 
@@ -296,26 +299,9 @@ namespace PlanetWormhole.Data
                         }
                     }
                     int[] fuelNeeds = ItemProto.fuelNeeds[ptr.fuelMask];
-                    if (ptr.fuelId > 0 || (fuelNeeds != null && fuelNeeds.Length > 0))
+                    int itemId = ResolveFuelId(ref ptr, i, fuelNeeds);
+                    if (itemId > 0)
                     {
-                        int itemId;
-                        if (ptr.fuelId > 0)
-                        {
-                            itemId = ptr.fuelId;
-                        }
-                        else if (ptr.curFuelId > 0)
-                        {
-                            itemId = ptr.curFuelId;
-                        }
-                        else if (fuelNeeds.Length > 0)
-                        {
-                            itemId = fuelNeeds[0];
-                            ptr.SetNewFuel(itemId, 0, 0);
-                        }
-                        else
-                        {
-                            continue;
-                        }
                         int count = _positive(10 - ptr.fuelCount);
                         sumSpray += count;
                         served[itemId] += count;
@@ -331,14 +317,48 @@ namespace PlanetWormhole.Data
                     if (_float_equal(ptr.targetState, 1.0f))
                     {
                         produced[ptr.fullId] += ptr.fullCount;
-                        served[ptr.emptyId] += _positive(PowerExchangerComponent.maxCount - ptr.emptyCount);
+                        int count = _positive(PowerExchangerComponent.maxCount - ptr.emptyCount);
+                        sumSpray += count;
+                        served[ptr.emptyId] += count;
                     } else if (_float_equal(ptr.targetState, -1.0f))
                     {
                         produced[ptr.emptyId] += ptr.emptyCount;
-                        served[ptr.fullId] += _positive(PowerExchangerComponent.maxCount - ptr.fullCount);
+                        int count = _positive(PowerExchangerComponent.maxCount - ptr.fullCount);
+                        sumSpray += count;
+                        served[ptr.fullId] += count;
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// 确定并恢复发电设施本周期使用的燃料 id：有 fuelId 时更新缓存并直接返回；
+        /// fuelId 丢失时按槽位缓存恢复玩家配置，无缓存才退回 fuelNeeds[0]，确保登记与消费同源。
+        /// </summary>
+        private int ResolveFuelId(ref PowerGeneratorComponent ptr, int slot, int[] fuelNeeds)
+        {
+            if (ptr.fuelId > 0)
+            {
+                lastValidFuelIds[slot] = ptr.fuelId;
+                return ptr.fuelId;
+            }
+            short cached;
+            int itemId;
+            if (lastValidFuelIds.TryGetValue(slot, out cached) && cached > 0)
+            {
+                itemId = cached;
+            }
+            else if (fuelNeeds != null && fuelNeeds.Length > 0)
+            {
+                itemId = fuelNeeds[0];
+            }
+            else
+            {
+                return 0;
+            }
+            ptr.SetNewFuel(itemId, 0, 0);
+            lastValidFuelIds[slot] = (short)itemId;
+            return itemId;
         }
 
         private void ConsumePowerSystem()
@@ -408,12 +428,20 @@ namespace PlanetWormhole.Data
                             count = Math.Min(ptr.fullCount, served[fullIndex]);
                             served[fullIndex] -= count;
                             ptr.fullCount -= (short) count;
+                            int incAdd = _split_inc(ptr.fullInc, count);
+                            ptr.fullInc -= (short) incAdd;
+                            inc += incAdd;
                         }
                         if (produced[emptyIndex] > 0)
                         {
                             count = _positive(Math.Min(PowerExchangerComponent.maxCount - ptr.emptyCount, produced[emptyIndex]));
                             produced[emptyIndex] -= count;
                             ptr.emptyCount += (short) count;
+                            if (spray)
+                            {
+                                inc -= count * activeAbility;
+                                ptr.emptyInc += (short)(activeAbility * count);
+                            }
                         }
                     }
                     else if (_float_equal(ptr.targetState, -1.0f))
@@ -423,12 +451,20 @@ namespace PlanetWormhole.Data
                             count = Math.Min(ptr.emptyCount, served[emptyIndex]);
                             served[emptyIndex] -= count;
                             ptr.emptyCount -= (short)count;
+                            int incAdd = _split_inc(ptr.emptyInc, count);
+                            ptr.emptyInc -= (short) incAdd;
+                            inc += incAdd;
                         }
                         if (produced[fullIndex] > 0)
                         {
                             count = _positive(Math.Min(PowerExchangerComponent.maxCount - ptr.fullCount, produced[fullIndex]));
                             produced[fullIndex] -= count;
                             ptr.fullCount += (short)count;
+                            if (spray)
+                            {
+                                inc -= count * activeAbility;
+                                ptr.fullInc += (short)(activeAbility * count);
+                            }
                         }
                     }
                 }

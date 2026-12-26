@@ -14,7 +14,7 @@ namespace PlanetWormhole
     {
         private const string package = "essium.DSP.PlanetWormhole";
         private const string plugin = "PlanetWormhole";
-        private const string version = "2.0.3";
+        private const string version = "2.0.5";
 
         private static List<LocalPlanet> planetWormhole;
         private static Cosmic globalWormhole;
