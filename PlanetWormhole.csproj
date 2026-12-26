@@ -40,6 +40,7 @@
     <Compile Include="Data\Cosmic.cs" />
     <Compile Include="Data\LocalPlanet.cs" />
     <Compile Include="PlanetWormhole.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="StateMachine\StateMachine.cs" />
     <Compile Include="Util\Functions.cs" />
   </ItemGroup>
