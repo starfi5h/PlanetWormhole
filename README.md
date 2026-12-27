@@ -8,6 +8,7 @@ Automatically transfer cargos to each machines within a planet. You do not need 
 ||Default|Description|
 |:---|:---|:---|
 |`EnableInterstellar`|false|enable auto interstellar transportation|
+|`EnableLensSupply`|false|enable auto lens|
 
 ## **Technical Implementation**
 
@@ -28,6 +29,7 @@ PlanetWormhole operates by intercepting the game’s logic at the end of each fa
 ||默认值|描述|
 |:---|:---|:---|
 |`EnableInterstellar`|false|启动自动星际物流|
+|`EnableLensSupply`|false|启用自动透镜|
 
 ## 功能介绍
 
@@ -51,6 +53,12 @@ PlanetWormhole operates by intercepting the game’s logic at the end of each fa
 
 
 ## ChangeLog
+
+### 2.0.6
+
+Fix: rebuilt generator inheriting previous fuel type; add optional auto lens supply (`EnableLensSupply`, default false).
+
+- 修复拆建串燃料，无状态恢复 `fuelId`；新增 透镜自动搬运
 
 ### 2.0.5
 

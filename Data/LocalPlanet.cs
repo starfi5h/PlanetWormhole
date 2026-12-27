@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Threading;
 using static PlanetWormhole.Constants;
 using static PlanetWormhole.Util.Functions;
@@ -23,14 +22,14 @@ namespace PlanetWormhole.Data
         public bool spray;
         /// <summary>当前生效的增产剂能力值，由 Spray() 选定档位时更新，各消耗点按此值扣点/发点</summary>
         public int activeAbility;
-        public PlanetFactory factory;
-        public Cosmic cosmic;
+        public PlanetFactory factory = null!;
+        public Cosmic cosmic = null!;
         public AutoResetEvent completeSignal;
+        /// <summary>本周期射线接收站选定的透镜 id，仅在 Register→Consume 之间传递，Reset 时清空</summary>
+        private int[] receiverCatalystIds = new int[0];
         private uint r;
-        /// <summary>按发电机槽位 id 缓存最后一次有效的 fuelId，用于 fuelId 丢失时恢复玩家配置</summary>
-        private readonly Dictionary<int, short> lastValidFuelIds = new Dictionary<int, short>();
 
-        private static ThreadLocal<Random> rng = new ThreadLocal<Random>(() => new Random());
+        private static readonly ThreadLocal<Random> rng = new(() => new Random());
 
         public LocalPlanet()
         {
@@ -51,13 +50,18 @@ namespace PlanetWormhole.Data
         public void SetFactory(PlanetFactory factory)
         {
             this.factory = factory;
+            int genLength = factory.powerSystem.genPool.Length;
+            if (receiverCatalystIds.Length != genLength)
+            {
+                receiverCatalystIds = new int[genLength];
+            }
         }
 
         public void SetCosmic(Cosmic cosmic)
         {
             this.cosmic = cosmic;
         }
-        public void PatchPlanet(object stateInfo = null)
+        public void PatchPlanet(object? stateInfo = null)
         {
             Reset();
             RegisterTrash();
@@ -71,6 +75,7 @@ namespace PlanetWormhole.Data
             RegisterSilo();
             RegisterStorage();
             RegisterStation();
+            RegisterRayReceiverLens();
             Spray();
             ConsumeBuffer();
             ConsumeTrash();
@@ -91,6 +96,7 @@ namespace PlanetWormhole.Data
         {
             Array.Clear(produced, 0, MAX_ITEM_COUNT);
             Array.Clear(served, 0, MAX_ITEM_COUNT);
+            Array.Clear(receiverCatalystIds, 0, receiverCatalystIds.Length);
             spray = true;
             sumSpray = 0;
             consumedProliferator = 0;
@@ -288,18 +294,12 @@ namespace PlanetWormhole.Data
                 if (pool[i].id == i)                
                 {
                     ref var ptr = ref pool[i];
-                    if (ptr.catalystId > 0 && factory.gameData.history.TechUnlocked(IONOSPHERIC_TECH))
+                    if (factory.gameData.history.TechUnlocked(IONOSPHERIC_TECH) && ptr.productId > 0)
                     {
-                        int count = _positive((72000 - ptr.catalystPoint) / 3600);
-                        sumSpray += count;
-                        served[ptr.catalystId] += count;
-                        if (ptr.productId > 0)
-                        {
-                            produced[ptr.productId] += (int) ptr.productCount;
-                        }
+                        produced[ptr.productId] += (int) ptr.productCount;
                     }
                     int[] fuelNeeds = ItemProto.fuelNeeds[ptr.fuelMask];
-                    int itemId = ResolveFuelId(ref ptr, i, fuelNeeds);
+                    int itemId = ResolveFuelId(ref ptr, fuelNeeds);
                     if (itemId > 0)
                     {
                         int count = _positive(10 - ptr.fuelCount);
@@ -332,32 +332,118 @@ namespace PlanetWormhole.Data
         }
 
         /// <summary>
-        /// 确定并恢复发电设施本周期使用的燃料 id：有 fuelId 时更新缓存并直接返回；
-        /// fuelId 丢失时按槽位缓存恢复玩家配置，无缓存才退回 fuelNeeds[0]，确保登记与消费同源。
+        /// 判断指定燃料是否属于该发电设施 fuelMask 允许的燃料列表，防止槽位复用时串入其他建筑的燃料。
         /// </summary>
-        private int ResolveFuelId(ref PowerGeneratorComponent ptr, int slot, int[] fuelNeeds)
+        private static bool IsAllowedFuel(int itemId, int[] fuelNeeds)
         {
-            if (ptr.fuelId > 0)
+            if (itemId <= 0 || fuelNeeds == null || fuelNeeds.Length == 0)
             {
-                lastValidFuelIds[slot] = ptr.fuelId;
+                return false;
+            }
+            for (int i = 0; i < fuelNeeds.Length; i++)
+            {
+                if (fuelNeeds[i] == itemId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 在仓库与物流塔产出汇总完成后登记射线接收站透镜需求：已有透镜沿用 catalystId，
+        /// 空槽按能力值从高到低选有库存的透镜（无高级自动回退低级），选定结果记入本周期数组供消费阶段同源使用。
+        /// </summary>
+        private void RegisterRayReceiverLens()
+        {
+            if (!factory.gameData.history.TechUnlocked(IONOSPHERIC_TECH))
+            {
+                return;
+            }
+            PowerGeneratorComponent[] pool = factory.powerSystem.genPool;
+            for (int i = 1; i < factory.powerSystem.genCursor; i++)
+            {
+                if (pool[i].id != i)
+                {
+                    continue;
+                }
+                ref var ptr = ref pool[i];
+                if (ptr.catalystId <= 0 && !PlanetWormhole.EnableLensSupply())
+                {
+                    continue;
+                }
+                int catalystId = ResolveCatalystId(ref ptr);
+                if (catalystId <= 0)
+                {
+                    continue;
+                }
+                receiverCatalystIds[i] = catalystId;
+                int count = _positive(PowerGeneratorComponent.kMaxCatalystCount - ptr.catalystCount);
+                sumSpray += count;
+                served[catalystId] += count;
+            }
+        }
+
+        /// <summary>
+        /// 确定射线接收站本周期使用的透镜 id：已有透镜沿用 catalystId，空槽按 catalystAbilityById
+        /// 在 catalystNeeds[catalystMask] 中从高到低选能力值最高且有库存的透镜（无高级则回退低级），不硬编码物品 ID。
+        /// </summary>
+        private int ResolveCatalystId(ref PowerGeneratorComponent ptr)
+        {
+            if (ptr.catalystId > 0)
+            {
+                return ptr.catalystId;
+            }
+            int[] catalystNeeds = ItemProto.catalystNeeds[ptr.catalystMask];
+            float[] abilities = ItemProto.catalystAbilityById;
+            if (catalystNeeds == null || catalystNeeds.Length == 0 || abilities == null)
+            {
+                return 0;
+            }
+            int best = 0;
+            float bestAbility = 0f;
+            for (int i = 0; i < catalystNeeds.Length; i++)
+            {
+                int itemId = catalystNeeds[i];
+                if (itemId <= 0 || itemId >= abilities.Length || itemId >= produced.Length || produced[itemId] <= 0)
+                {
+                    continue;
+                }
+                float ability = abilities[itemId];
+                if (ability > bestAbility)
+                {
+                    best = itemId;
+                    bestAbility = ability;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 确定并恢复发电设施本周期使用的燃料 id：仅采纳 fuelNeeds 内的合法 fuelId；
+        /// 丢失或非法时依次尝试 curFuelId、fuelNeeds[0]，
+        /// 并写回纠正 fuelId，确保登记与消费同源且不跨建筑类型串燃料。
+        /// </summary>
+        private int ResolveFuelId(ref PowerGeneratorComponent ptr, int[] fuelNeeds)
+        {
+            if (IsAllowedFuel(ptr.fuelId, fuelNeeds))
+            {
                 return ptr.fuelId;
             }
-            short cached;
-            int itemId;
-            if (lastValidFuelIds.TryGetValue(slot, out cached) && cached > 0)
+            int itemId = 0;
+            if (IsAllowedFuel(ptr.curFuelId, fuelNeeds))
             {
-                itemId = cached;
+                itemId = ptr.curFuelId;
             }
             else if (fuelNeeds != null && fuelNeeds.Length > 0)
             {
                 itemId = fuelNeeds[0];
             }
-            else
+            if (itemId <= 0)
             {
                 return 0;
             }
             ptr.SetNewFuel(itemId, 0, 0);
-            lastValidFuelIds[slot] = (short)itemId;
             return itemId;
         }
 
@@ -371,22 +457,26 @@ namespace PlanetWormhole.Data
                 ref var ptr = ref pool[i];
                 if (ptr.id == i)
                 {                    
-                    if (ptr.catalystId > 0 && factory.gameData.history.TechUnlocked(IONOSPHERIC_TECH))
+                    if (factory.gameData.history.TechUnlocked(IONOSPHERIC_TECH))
                     {
-                        int itemId = ptr.catalystId;
-                        if (produced[itemId] > 0)
+                        int catalystId = receiverCatalystIds[i];
+                        if (catalystId > 0)
                         {
-                            count = _positive(Math.Min((72000 - ptr.catalystPoint) / 3600, produced[itemId]));
-                            produced[itemId] -= count;
-                            ptr.catalystPoint += count * 3600;
-                            if (spray)
+                            count = _positive(Math.Min(PowerGeneratorComponent.kMaxCatalystCount - ptr.catalystCount, produced[catalystId]));
+                            if (count > 0)
                             {
-                                inc -= count * activeAbility;
+                                produced[catalystId] -= count;
+                                int catalystIncAdd = spray ? count * activeAbility : 0;
+                                ptr.SetNewCatalyst(catalystId, (short)(ptr.catalystCount + count), (short)(ptr.catalystInc + catalystIncAdd));
+                                if (spray)
+                                {
+                                    inc -= catalystIncAdd;
+                                }
                             }
                         }
                         if (ptr.productId > 0)
                         {
-                            itemId = ptr.productId;
+                            int itemId = ptr.productId;
                             if (served[itemId] > 0)
                             {
                                 count = Math.Min((int)ptr.productCount, served[itemId]);

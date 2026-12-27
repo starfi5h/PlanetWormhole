@@ -14,16 +14,18 @@ namespace PlanetWormhole
     {
         private const string package = "essium.DSP.PlanetWormhole";
         private const string plugin = "PlanetWormhole";
-        private const string version = "2.0.5";
+        private const string version = "2.0.6";
 
         private static List<LocalPlanet> planetWormhole;
         private static Cosmic globalWormhole;
         private static ManualLogSource logger;
 
-        private static ConfigEntry<bool> enableInterstellar;
-        /// <summary>MK3 缺货时是否回退使用 MK2/MK1 增产剂（默认关闭，保持原版行为）</summary>
-        private static ConfigEntry<bool> enableLowerTierProliferator;
-        private Harmony harmony;
+        private static ConfigEntry<bool> enableInterstellar = null!;
+        /// <summary>是否启用 MK2/MK1 增产剂回退（默认关闭）</summary>
+        private static ConfigEntry<bool> enableLowerTierProliferator = null!;
+        /// <summary>是否启用空槽透镜自动搬运（默认关闭）</summary>
+        private static ConfigEntry<bool> enableLensSupply = null!;
+        private Harmony harmony = null!;
 
         [HarmonyPostfix]
         [HarmonyPatch(typeof(GameLogic), nameof(GameLogic.OnFactoryFrameEnd))]
@@ -111,14 +113,21 @@ namespace PlanetWormhole
 
         private void BindConfig()
         {
-            enableInterstellar = Config.Bind("Config", "EnableInterstellar", false, "enable auto interstellar transportation");
-            enableLowerTierProliferator = Config.Bind("Config", "EnableLowerTierProliferator", false, "use MK2/MK1 proliferator when MK3 is out of stock");
+            enableInterstellar = Config.Bind("Config", "EnableInterstellar", false, "启用自动星际物流");
+            enableLowerTierProliferator = Config.Bind("Config", "EnableLowerTierProliferator", false, "启用MK3增产剂缺货回退");
+            enableLensSupply = Config.Bind("Config", "EnableLensSupply", false, "启用自动透镜");
         }
 
         /// <summary>获取是否启用低档位增产剂（MK2/MK1）回补</summary>
         public static bool EnableLowerTierProliferator()
         {
             return enableLowerTierProliferator.Value;
+        }
+
+        /// <summary>获取是否启用空槽射线接收站引力透镜自动装填</summary>
+        public static bool EnableLensSupply()
+        {
+            return enableLensSupply.Value;
         }
 
         public static bool EnableInterstellar()
