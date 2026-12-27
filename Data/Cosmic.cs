@@ -10,7 +10,7 @@ namespace PlanetWormhole.Data
         public int[] trashServed;
         public int[] stationProduced;
         public int[] stationServed;
-        public GameData data;
+        public GameData data = null!;
         private Random rng;
         public static System.Threading.Mutex mutex = new System.Threading.Mutex();
 
