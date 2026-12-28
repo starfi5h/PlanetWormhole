@@ -31,6 +31,11 @@ PlanetWormhole operates by intercepting the game’s logic at the end of each fa
 |`EnableInterstellar`|false|启动自动星际物流|
 |`EnableLensSupply`|false|启用自动透镜|
 
+## 研究站补货口径
+
+- `needs[]` 是未满矩阵的压缩需求列表，`matrixServed[]` 按 `LabComponent.matrixIds` 固定索引存点数，二者索引不对应；补货时通过 `Array.IndexOf(LabComponent.matrixIds, needs[j])` 定位真实槽位 `m`，`matrixServed[m]` 与 `matrixIncServed[m]` 均按 `m` 读写。
+- 单个矩阵补货量按 `LabComponent.maxAutoServe = 36000`（`TechProto.kPointPerItem = 3600`）向上取整，余额低于 36000 即至少补 1 个；不改动 `matrixIncServed`。
+
 ## 功能介绍
 
 **「行星级别的物资共享」**
@@ -53,6 +58,12 @@ PlanetWormhole operates by intercepting the game’s logic at the end of each fa
 
 
 ## ChangeLog
+
+### 2.0.7
+
+Fix: lab research matrix slot mapping and ceiling quota (ported from PlanetWormholeGlobalSpray).
+
+- 研究站研究模式搬运改用 `LabComponent.matrixIds` 定位 `matrixServed` 真实槽位，补货按 3600 点向上取整
 
 ### 2.0.6
 
