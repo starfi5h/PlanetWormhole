@@ -596,6 +596,19 @@ namespace PlanetWormhole.Data
             }
         }
 
+        /// <summary>计算研究站矩阵槽补货个数：余额低于 36000 即至少补 1 个，按 3600 点向上取整。</summary>
+        private static int _labQuota(int matrixServed)
+        {
+            return _positive((LabComponent.maxAutoServe - matrixServed + TechProto.kPointPerItem - 1) / TechProto.kPointPerItem);
+        }
+
+        /// <summary>按矩阵物品 ID 定位 matrixServed 的固定槽位索引，与 needs 的压缩需求列表区分。</summary>
+        private static int _labMatrixIndex(int itemId)
+        {
+            if (itemId <= 0 || LabComponent.matrixIds == null) return -1;
+            return Array.IndexOf(LabComponent.matrixIds, itemId);
+        }
+
         private void RegisterLab()
         {
             LabComponent[] pool = factory.factorySystem.labPool;
@@ -621,16 +634,17 @@ namespace PlanetWormhole.Data
                         }
                     }
                 }
-                if (ptr.id == i && ptr.researchMode)
+                if (ptr.id == i && ptr.researchMode && ptr.needs != null && ptr.matrixServed != null)
                 {
                     for (int j = 0; j < ptr.needs.Length; j++)
                     {
-                        if (ptr.needs[j] > 0)
-                        {
-                            int count = _positive((36000 - ptr.matrixServed[j]) / 3600);
-                            sumSpray += count;
-                            served[ptr.needs[j]] += count;
-                        }
+                        int itemId = ptr.needs[j];
+                        if (itemId <= 0) continue;
+                        int m = _labMatrixIndex(itemId);
+                        if (m < 0 || m >= ptr.matrixServed.Length) continue;
+                        int count = _labQuota(ptr.matrixServed[m]);
+                        sumSpray += count;
+                        served[itemId] += count;
                     }
                 }
             }
@@ -669,23 +683,23 @@ namespace PlanetWormhole.Data
                         }
                     }
                 }
-                if (ptr.id == i && ptr.researchMode)
+                if (ptr.id == i && ptr.researchMode && ptr.needs != null && ptr.matrixServed != null)
                 {
                     for (int j = 0; j < ptr.needs.Length; j++)
                     {
-                        if (ptr.needs[j] > 0)
+                        int itemId = ptr.needs[j];
+                        if (itemId <= 0) continue;
+                        int m = _labMatrixIndex(itemId);
+                        if (m < 0 || m >= ptr.matrixServed.Length) continue;
+                        if (produced[itemId] > 0)
                         {
-                            int itemId = ptr.needs[j];
-                            if (produced[itemId] > 0)
+                            count = _positive(Math.Min(_labQuota(ptr.matrixServed[m]), produced[itemId]));
+                            produced[itemId] -= count;
+                            ptr.matrixServed[m] += count * TechProto.kPointPerItem;
+                            if (spray)
                             {
-                                count = _positive(Math.Min((36000 - ptr.matrixServed[j]) / 3600, produced[itemId]));
-                                produced[itemId] -= count;
-                                ptr.matrixServed[j] += count * 3600;
-                                if (spray)
-                                {
-                                    inc -= count * activeAbility ;
-                                    ptr.matrixIncServed[j] += activeAbility * count * 3600;
-                                }
+                                inc -= count * activeAbility;
+                                ptr.matrixIncServed[m] += activeAbility * count * TechProto.kPointPerItem;
                             }
                         }
                     }
